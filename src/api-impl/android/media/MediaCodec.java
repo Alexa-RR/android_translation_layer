@@ -298,6 +298,9 @@ public final class MediaCodec {
     private long mNative;
     private int mState = STATE_UNINITIALIZED;
     private boolean mFlushedAsync; // asynchronous mode: flushed, waiting for start()
+    // bumped by flush(): buffer indices handed out before a flush are no longer the client's, so
+    // callbacks posted before it and delivered after it are dropped (as AOSP's MediaCodec does)
+    private volatile int mFlushGeneration;
 
     private MediaFormat mInputFormat;
     private MediaFormat mOutputFormat;
@@ -558,11 +561,18 @@ public final class MediaCodec {
             if (DEBUG)
                 Log.i(TAG, mName + " flush");
             native_flush(mNative);
-            for (Integer i : mQueuedInputs) {
-                if (i >= 0)
+            // AOSP: a flush takes back every buffer, the queued ones and the ones the client holds
+            // (dequeued or announced to its callback, not yet queued); after start() every input
+            // buffer is offered again. Returning only the queued ones lost the client's: a codec
+            // reused through flush() after an end of stream (ExoPlayer, the next clip in the same
+            // format) then offered no input at all and never decoded again.
+            mQueuedInputs.clear();
+            mFreeInputs.clear();
+            if (mInputBuffers != null) {
+                for (int i = 0; i < mInputBuffers.length; i++)
                     mFreeInputs.add(i);
             }
-            mQueuedInputs.clear();
+            mFlushGeneration++;
             for (int i = 0; i < OUTPUT_BUFFER_COUNT; i++) {
                 if (!mFreeOutputs.contains(i))
                     mFreeOutputs.add(i);
@@ -836,8 +846,9 @@ public final class MediaCodec {
 
     private void postInputAvailable(final int index) {
         final Callback cb = mCallback;
+        final int generation = mFlushGeneration;
         mCallbackHandler.post(() -> {
-            if (cb == mCallback)
+            if (cb == mCallback && generation == mFlushGeneration)
                 cb.onInputBufferAvailable(this, index);
         });
     }
@@ -881,7 +892,12 @@ public final class MediaCodec {
                         final BufferInfo info = mOutputInfos[index].dup();
                         final int idx = index;
                         final Callback cb = mCallback;
-                        delivery = () -> cb.onOutputBufferAvailable(this, idx, info);
+                        final int generation = mFlushGeneration;
+                        delivery = () -> {
+                            // a flush in between took the buffer back (see flush())
+                            if (generation == mFlushGeneration)
+                                cb.onOutputBufferAvailable(this, idx, info);
+                        };
                         progressed = true;
                     }
                 }
