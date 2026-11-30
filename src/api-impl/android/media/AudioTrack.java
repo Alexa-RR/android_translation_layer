@@ -141,6 +141,7 @@ public class AudioTrack implements AudioRouting {
     private native void native_flush();
     private native int native_avail();
     private native int native_takeUnderruns();
+    private native int native_finishPlayout(boolean blocking);
     public static native int getMinBufferSize(int sampleRateInHz, int channelConfig, int audioFormat);
 
     @Deprecated
@@ -733,7 +734,12 @@ public class AudioTrack implements AudioRouting {
             mPlayState = PLAYSTATE_STOPPED;
             if (DEBUG)
                 android.util.Log.i(TAG, "stop() written=" + mFramesWritten);
-            native_stop();
+            // AOSP: a streaming track plays out what was written (native_stop leaves it running);
+            // a static track's shared buffer is taken off the mixer at once
+            if (mode == MODE_STATIC)
+                native_flush();
+            else
+                native_stop();
             mFramesWritten = 0;
         }
         AudioManager.tlPlayerEvent(this, AudioPlaybackConfiguration.PLAYER_STATE_STOPPED);
@@ -856,6 +862,10 @@ public class AudioTrack implements AudioRouting {
         int channelCount = Integer.bitCount(channelConfig);
         int frames = bytes / (channelCount * 2);
         if (frames == 0)
+            return 0;
+        // stop() lets the queued frames play out; frames written while stopped wait behind them
+        // for the next play(), as in AOSP (native_finishPlayout)
+        if (mPlayState == PLAYSTATE_STOPPED && native_finishPlayout(blocking) < 0)
             return 0;
         if (!blocking) {
             int avail = native_avail();

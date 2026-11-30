@@ -1,6 +1,7 @@
 #include <gtk/gtk.h>
 
 #include <alsa/asoundlib.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -199,9 +200,26 @@ JNIEXPORT void JNICALL Java_android_media_AudioTrack_native_1play(JNIEnv *env, j
 	snd_async_handler_t *pcm_callback;
 
 	snd_async_add_pcm_handler(&pcm_callback, pcm_handle, periodic_update_callback, callback_data);
-	snd_pcm_start(pcm_handle);
-	snd_pcm_pause(pcm_handle, FALSE);
 	/*--↑*/
+
+	/* tl_audiotrack: start from whatever state the last stop()/pause()/underrun left. A stream
+	 * still playing out what was queued before stop() (RUNNING) just goes on, as AudioFlinger keeps
+	 * mixing a stopped track's remaining frames when it is started again. */
+	switch (snd_pcm_state(pcm_handle)) {
+		case SND_PCM_STATE_PAUSED:
+			snd_pcm_pause(pcm_handle, FALSE);
+			break;
+		case SND_PCM_STATE_RUNNING:
+		case SND_PCM_STATE_DRAINING:
+			break;
+		case SND_PCM_STATE_PREPARED:
+			snd_pcm_start(pcm_handle);
+			break;
+		default: /* SETUP, XRUN (the queue played out after stop(), or an underrun), SUSPENDED */
+			snd_pcm_prepare(pcm_handle);
+			snd_pcm_start(pcm_handle);
+			break;
+	}
 }
 
 static int tl_xruns; /* tl_audiotrack: underruns since the last read (per process; tracks read and clear it) */
@@ -263,20 +281,57 @@ JNIEXPORT void JNICALL Java_android_media_AudioTrack_native_1release(JNIEnv *env
 JNIEXPORT jint JNICALL Java_android_media_AudioTrack_native_1getPlaybackHeadPosition(JNIEnv *env, jobject this)
 {
 	snd_pcm_t *pcm_handle = _PTR(_GET_LONG_FIELD(this, "pcm_handle"));
-	snd_pcm_sframes_t delay;
-	snd_pcm_delay(pcm_handle, &delay);
+	snd_pcm_sframes_t delay = 0;
+	/* tl_audiotrack: frames written but not yet presented. snd_pcm_delay fails once the stream
+	 * underran (XRUN): then everything written has been presented, and the delay is 0 (it used
+	 * to return an uninitialized value, which made the head position jump around). */
+	if (!pcm_handle || snd_pcm_delay(pcm_handle, &delay) < 0 || delay < 0)
+		delay = 0;
 
 	return delay;
 }
 
 /* ---- teslalinux additions (tl_audiotrack) ---- */
+
+/* AOSP: "When used on an instance created in MODE_STREAM mode, audio will stop playing after the
+ * last buffer that was written has been played." AudioFlinger keeps mixing a stopped track until
+ * its queued frames run out, so a playing stream is left to play out what it holds (ExoPlayer
+ * calls stop() as soon as it has written the end of a clip, with up to a whole buffer still
+ * queued: dropping it cut every voice prompt short). Then the stream underruns, which the next
+ * play() or write() recovers from. A paused track is not active in AudioFlinger: stop() resets it,
+ * and its queued frames are discarded. */
 JNIEXPORT void JNICALL Java_android_media_AudioTrack_native_1stop(JNIEnv *env, jobject this)
 {
 	snd_pcm_t *pcm_handle = _PTR(_GET_LONG_FIELD(this, "pcm_handle"));
 	if (!pcm_handle)
 		return;
+	snd_pcm_state_t state = snd_pcm_state(pcm_handle);
+	if (state == SND_PCM_STATE_RUNNING || state == SND_PCM_STATE_DRAINING)
+		return;
 	snd_pcm_drop(pcm_handle);
 	snd_pcm_prepare(pcm_handle);
+}
+
+/* Before data is written to a stopped track: AOSP holds frames written after stop() until the next
+ * start(), behind the ones still being played out. ALSA cannot hold new frames back on a running
+ * stream, so the play-out is finished first (at most one buffer's duration; blocking) and the
+ * stream prepared again; frames written from then on wait for play(). Returns 0 when the stream
+ * is ready, or -EAGAIN for a non-blocking write while it still plays out (nothing written). */
+JNIEXPORT jint JNICALL Java_android_media_AudioTrack_native_1finishPlayout(JNIEnv *env, jobject this, jboolean blocking)
+{
+	snd_pcm_t *pcm_handle = _PTR(_GET_LONG_FIELD(this, "pcm_handle"));
+	if (!pcm_handle)
+		return 0;
+	snd_pcm_state_t state = snd_pcm_state(pcm_handle);
+	if (state == SND_PCM_STATE_RUNNING || state == SND_PCM_STATE_DRAINING) {
+		if (!blocking)
+			return -EAGAIN;
+		snd_pcm_drain(pcm_handle);
+		state = snd_pcm_state(pcm_handle);
+	}
+	if (state != SND_PCM_STATE_PREPARED)
+		snd_pcm_prepare(pcm_handle);
+	return 0;
 }
 
 JNIEXPORT void JNICALL Java_android_media_AudioTrack_native_1flush(JNIEnv *env, jobject this)
