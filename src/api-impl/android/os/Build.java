@@ -103,6 +103,18 @@ public class Build {
 	public static final String HARDWARE = getString("ro.hardware");
 
 	/**
+	 * The SoC manufacturer of the device (AOSP: SocProperties.soc_manufacturer(), the
+	 * ro.soc.manufacturer property; {@link #UNKNOWN} when the device does not set it).
+	 */
+	public static final String SOC_MANUFACTURER = getString("ro.soc.manufacturer");
+
+	/**
+	 * The SoC model of the device (AOSP: SocProperties.soc_model(), the ro.soc.model property;
+	 * {@link #UNKNOWN} when the device does not set it).
+	 */
+	public static final String SOC_MODEL = getString("ro.soc.model");
+
+	/**
 	 * A hardware serial number, if available.  Alphanumeric only, case-insensitive.
 	 */
 	public static final String SERIAL = getString("ro.serialno");

@@ -14,23 +14,52 @@ import java.util.Objects;
  * own reading class loaded as a subclass of this one, tools/apps/waze-speedometer.py), so every
  * reading the app makes is constructed here, and constructing one reports it to the car-app host
  * ({@link ATLCarHost#onSpeedometer}), which sends it to the renderers when it changed. The class
- * keeps the value semantics of such a reading: final fields, equals and hashCode over all four
+ * keeps the value semantics of such a reading: final fields, equals and hashCode over all of them
  * (a speed of -0.0 km/h and 0.0 km/h differ, as Double.compare has it), a toString naming them.
+ *
+ * <p>Two shapes of reading exist, one constructor each. The first has the four values above. The
+ * second (Waze 5.28 on) also says whether the app shows metric units, and carries the app's own
+ * average speed zone object (a section of road where the average speed is enforced; null outside
+ * one). The zone is the app's class, so this one keeps it as an object: the app gets back exactly
+ * what it passed in, and it counts for equals and hashCode as the app's own class counts it.
  *
  * <p>A speed below 0 means the app has no speed (no position), a speed limit of 0 or below that it
  * knows none for the road, a speed in km/h below 0 that it has none.
  */
 public class ATLCarSpeedometer {
+	/* metric: what the app said (the second shape), or not said (the first) */
+	private static final int UNITS_UNSAID = 0;
+	private static final int UNITS_METRIC = 1;
+	private static final int UNITS_IMPERIAL = 2;
+
 	private final int speed;
 	private final String units;
+	private final int unitSystem;
 	private final int speedLimit;
 	private final double speedKph;
+	private final Object averageSpeedZone;
 
 	public ATLCarSpeedometer(int speed, String units, int speedLimit, double speedKph) {
+		this(speed, units, UNITS_UNSAID, speedLimit, speedKph, null);
+	}
+
+	/**
+	 * A reading that also says whether the app shows metric units, and the app's average speed zone
+	 * (null: none).
+	 */
+	public ATLCarSpeedometer(int speed, String units, boolean metric, int speedLimit, double speedKph,
+	                         Object averageSpeedZone) {
+		this(speed, units, metric ? UNITS_METRIC : UNITS_IMPERIAL, speedLimit, speedKph, averageSpeedZone);
+	}
+
+	private ATLCarSpeedometer(int speed, String units, int unitSystem, int speedLimit, double speedKph,
+	                          Object averageSpeedZone) {
 		this.speed = speed;
 		this.units = Objects.requireNonNull(units, "units");
+		this.unitSystem = unitSystem;
 		this.speedLimit = speedLimit;
 		this.speedKph = speedKph;
+		this.averageSpeedZone = averageSpeedZone;
 		ATLCarHost.onSpeedometer(this);
 	}
 
@@ -55,10 +84,26 @@ public class ATLCarSpeedometer {
 	}
 
 	/**
-	 * whether the app's unit is miles per hour: from 10 on, the shown (whole) speed is the km/h
-	 * one in miles (whatever language the unit is named in); slower, the unit's English name
+	 * whether the app shows metric units: what the app said in a reading of the second shape, else
+	 * the opposite of {@link #isMiles}
+	 */
+	public final boolean isMetric() {
+		return unitSystem == UNITS_UNSAID ? !isMiles() : unitSystem == UNITS_METRIC;
+	}
+
+	/** the app's average speed zone, as the app passed it; null outside one or in the first shape */
+	public final Object getAverageSpeedZone() {
+		return averageSpeedZone;
+	}
+
+	/**
+	 * whether the app's unit is miles per hour: what the app said, if it said; otherwise from 10 on,
+	 * the shown (whole) speed is the km/h one in miles (whatever language the unit is named in);
+	 * slower, the unit's English name
 	 */
 	public final boolean isMiles() {
+		if (unitSystem != UNITS_UNSAID)
+			return unitSystem == UNITS_IMPERIAL;
 		if (speed >= 10 && speedKph > 0) {
 			double ratio = speed / speedKph;
 			return Math.abs(ratio - 0.621371) < Math.abs(ratio - 1.0);
@@ -87,18 +132,27 @@ public class ATLCarSpeedometer {
 		if (o == null || o.getClass() != getClass())
 			return false;
 		ATLCarSpeedometer r = (ATLCarSpeedometer)o;
-		return speed == r.speed && units.equals(r.units) && speedLimit == r.speedLimit
-		    && Double.compare(speedKph, r.speedKph) == 0;
+		return speed == r.speed && units.equals(r.units) && unitSystem == r.unitSystem
+		    && speedLimit == r.speedLimit && Double.compare(speedKph, r.speedKph) == 0
+		    && Objects.equals(averageSpeedZone, r.averageSpeedZone);
 	}
 
 	@Override
 	public int hashCode() {
-		return (((speed * 31 + units.hashCode()) * 31 + speedLimit) * 31) + Double.hashCode(speedKph);
+		int h = (((speed * 31 + units.hashCode()) * 31 + speedLimit) * 31) + Double.hashCode(speedKph);
+		if (unitSystem == UNITS_UNSAID)
+			return h; /* the first shape: as before */
+		return (h * 31 + (unitSystem == UNITS_METRIC ? 1231 : 1237)) * 31 + Objects.hashCode(averageSpeedZone);
 	}
 
 	@Override
 	public String toString() {
-		return "Speedometer(speed=" + speed + ", units=" + units + ", speedLimit=" + speedLimit
-		    + ", speedKph=" + speedKph + ")";
+		StringBuilder sb = new StringBuilder("Speedometer(speed=").append(speed).append(", units=").append(units);
+		if (unitSystem != UNITS_UNSAID)
+			sb.append(", metric=").append(unitSystem == UNITS_METRIC);
+		sb.append(", speedLimit=").append(speedLimit).append(", speedKph=").append(speedKph);
+		if (unitSystem != UNITS_UNSAID)
+			sb.append(", averageSpeedZone=").append(averageSpeedZone);
+		return sb.append(')').toString();
 	}
 }

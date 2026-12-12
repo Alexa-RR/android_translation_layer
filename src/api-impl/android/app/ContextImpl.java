@@ -216,6 +216,8 @@ public final class ContextImpl extends Context {
 				return new AppOpsManager(this);
 			case "storagestats":
 				return new android.app.usage.StorageStatsManager(this);
+			case "systemhealth":
+				return new android.os.health.SystemHealthManager();
 			case "user":
 				return new UserManager();
 			case "captioning":
@@ -296,6 +298,7 @@ public final class ContextImpl extends Context {
 			case "android.os.UserManager": return "user";
 			case "android.app.AppOpsManager": return "appops";
 			case "android.app.usage.StorageStatsManager": return "storagestats";
+			case "android.os.health.SystemHealthManager": return "systemhealth";
 			case "android.hardware.camera2.CameraManager": return "camera";
 			case "android.view.accessibility.AccessibilityManager": return "accessibility";
 			case "android.bluetooth.BluetoothManager": return "bluetooth";
