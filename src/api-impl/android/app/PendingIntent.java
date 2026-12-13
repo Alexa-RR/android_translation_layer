@@ -336,4 +336,61 @@ public class PendingIntent implements Parcelable {
 	public int hashCode() {
 		return (type * 31 + requestCode) * 31 + intent.filterHashCode();
 	}
+
+	/*
+	 * AOSP parcels a PendingIntent as the binder of its IIntentSender, so whoever reads it back
+	 * (another process, the system) holds the same target. Here every PendingIntent lives in the
+	 * app's process and the platform's parts (the car host) run in it too: the binder is a token
+	 * that leads back to this PendingIntent, and reading it gives the same object. It travels in
+	 * Bundles and binder calls like any other (the Car App Library's suggestions and notification
+	 * actions carry one).
+	 */
+	private TlToken tlToken;
+
+	private static final class TlToken extends android.os.Binder {
+		final PendingIntent pendingIntent;
+
+		TlToken(PendingIntent pendingIntent) {
+			this.pendingIntent = pendingIntent;
+		}
+	}
+
+	private synchronized android.os.IBinder tlTarget() {
+		if (tlToken == null)
+			tlToken = new TlToken(this);
+		return tlToken;
+	}
+
+	@Override
+	public int describeContents() {
+		return 0;
+	}
+
+	@Override
+	public void writeToParcel(android.os.Parcel out, int flags) {
+		out.writeStrongBinder(tlTarget());
+	}
+
+	public static final Parcelable.Creator<PendingIntent> CREATOR = new Parcelable.Creator<PendingIntent>() {
+		@Override
+		public PendingIntent createFromParcel(android.os.Parcel in) {
+			return readPendingIntentOrNullFromParcel(in);
+		}
+
+		@Override
+		public PendingIntent[] newArray(int size) {
+			return new PendingIntent[size];
+		}
+	};
+
+	/** AOSP: writes a PendingIntent or null, as readPendingIntentOrNullFromParcel reads it. */
+	public static void writePendingIntentOrNullToParcel(PendingIntent sender, android.os.Parcel out) {
+		out.writeStrongBinder(sender != null ? sender.tlTarget() : null);
+	}
+
+	/** AOSP: a PendingIntent written by writeToParcel or writePendingIntentOrNullToParcel, or null. */
+	public static PendingIntent readPendingIntentOrNullFromParcel(android.os.Parcel in) {
+		android.os.IBinder b = in.readStrongBinder();
+		return b instanceof TlToken ? ((TlToken) b).pendingIntent : null;
+	}
 }
