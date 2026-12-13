@@ -43,6 +43,9 @@ public class Application extends ContextWrapper {
 	@Export
 	private static void tlStartedWithoutActivity() {
 		android.atl.carhost.ATLCarHost.onProcessStarted();
+		/* the car page's speech recognizer channel, as when an activity resumes: the page connects
+		 * at once instead of retrying against a closed port until the app first asks for speech */
+		android.speech.SpeechRecognizer.tlStartChannel();
 		/* intents from outside the process (ATL_INTENT_CHANNEL_PORT) */
 		android.atl.ATLIntentChannel.onProcessStarted();
 	}
