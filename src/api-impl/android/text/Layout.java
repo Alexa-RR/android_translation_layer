@@ -144,8 +144,14 @@ public class Layout {
 	}
 
 	public int getLineTop(int line) {
-		if (line < 0 || line >= getLineCount())
+		final int count = getLineCount();
+		if (line < 0 || line > count)
 			throw new ArrayIndexOutOfBoundsException();
+		/* AOSP keeps lineCount + 1 line tops: getLineTop(getLineCount()) is the bottom of the last
+		 * line (the layout's height), and getLineBottom(n) is getLineTop(n + 1). Apps use it
+		 * (Waze's design components measure text with it). Pango always has at least one line. */
+		if (line == count)
+			return count > 0 ? native_get_line_bottom(layout, count - 1) : 0;
 		return native_get_line_top(layout, line);
 	}
 
@@ -168,8 +174,13 @@ public class Layout {
 	}
 
 	public int getLineStart(int line) {
-		if (line < 0 || line >= getLineCount())
+		final int count = getLineCount();
+		if (line < 0 || line > count)
 			throw new ArrayIndexOutOfBoundsException();
+		/* as in AOSP, getLineStart(getLineCount()) is the end of the text (getLineEnd(n) is
+		 * getLineStart(n + 1)) */
+		if (line == count)
+			return count > 0 ? native_get_line_end(layout, count - 1) : 0;
 		return native_get_line_start(layout, line);
 	}
 
