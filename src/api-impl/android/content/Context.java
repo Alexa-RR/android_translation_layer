@@ -582,9 +582,13 @@ public abstract class Context {
 		if ("org.unifiedpush.android.distributor.REGISTER".equals(intent.getAction())) {
 			nativeRegisterUnifiedPush(intent.getStringExtra("token"), intent.getStringExtra("application"));
 		}
-		for (IntentFilter filter : receiverMap.keySet()) {
-			if (filter.matchAction(intent.getAction())) {
-				tlDeliverBroadcast(receiverMap.get(filter), intent);
+		/* AOSP: receivers registered at runtime have no component, so an explicit broadcast (one
+		 * naming a receiver class) reaches only the manifest receiver it names */
+		if (intent.getComponent() == null) {
+			for (IntentFilter filter : receiverMap.keySet()) {
+				if (filter.matchAction(intent.getAction())) {
+					tlDeliverBroadcast(receiverMap.get(filter), intent);
+				}
 			}
 		}
 		ATLLoadedApp.getPrimaryApplication().receiveBroadcast(this, intent);

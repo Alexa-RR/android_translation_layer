@@ -36,7 +36,8 @@ import java.lang.reflect.Method;
  * ({@link ATLCarAppChannel}, docs in teslalinux docs/UPSTREAM-NOTES.md), which draws them over the
  * map and sends the driver's touches back. The car itself ({@link ATLCarVehicle}) gives the
  * driving restrictions and night mode; the car display's density is the device's times the map
- * scale the renderer chooses ({@link #carDensityDpi}). Host services: "app", "navigation", "constraints". Every
+ * scale the renderer chooses ({@link #carDensityDpi}). Host services: "app", "navigation", "constraints",
+ * "suggestion" (the app's suggestions go to the car page as its launcher would show them). Every
  * call the app makes to them is logged (tag ATLCarHost).
  */
 public final class ATLCarHost {
@@ -99,6 +100,8 @@ public final class ATLCarHost {
 	private CarHost carHost;
 	private AppHost appHost;
 	private NavigationHost navigationHost;
+	private SuggestionHost suggestionHost;
+	private StartCarApp startCarAppBinder;
 	private ServiceConnection connection;
 	private ComponentName serviceName;
 	private ICarApp carApp;
@@ -160,6 +163,8 @@ public final class ATLCarHost {
 				appHost = new AppHost();
 				navigationHost = new NavigationHost();
 				constraintHost = new ConstraintHost();
+				suggestionHost = new SuggestionHost();
+				startCarAppBinder = new StartCarApp();
 				channel = new ATLCarAppChannel(ATLCarAppChannel.configuredPort(), handler, new ATLCarAppChannel.Listener() {
 					@Override
 					public void onMessage(Object renderer, String json) {
@@ -954,6 +959,11 @@ public final class ATLCarHost {
 				navigate(renderer, m.optString("uri", ""), m.has("id") ? m.optInt("id") : null);
 				return;
 			}
+			if ("suggestion".equals(type)) {
+				/* the driver picked one of the app's suggestions, as on a car's launcher */
+				sendSuggestion(m.optString("id", ""));
+				return;
+			}
 			if ("back".equals(type)) {
 				sendBack();
 				return;
@@ -1189,6 +1199,123 @@ public final class ATLCarHost {
 	/** CarContext.ACTION_NAVIGATE: a host's intent for a navigation app to drive to a geo: URI */
 	public static final String ACTION_NAVIGATE = "androidx.car.app.action.NAVIGATE";
 
+	/** CarContext.EXTRA_START_CAR_APP_BINDER_KEY: the IStartCarApp a host puts in a sent PendingIntent */
+	static final String EXTRA_START_CAR_APP_BINDER_KEY = "androidx.car.app.extra.START_CAR_APP_BINDER_KEY";
+
+	/* host thread: the app's suggestions by identifier, each with the PendingIntent it sends */
+	private final java.util.LinkedHashMap<String, android.app.PendingIntent> suggestionActions = new java.util.LinkedHashMap<>();
+
+	/* host thread: the destinations the app suggests for the car's launcher
+	 * (SuggestionManager.updateSuggestions, a List of Suggestion: identifier, title, subtitle, icon,
+	 * action) to the renderers as state, their icons first; the actions stay here */
+	private void publishSuggestions(Bundleable suggestions) {
+		Object model;
+		try {
+			model = suggestions != null ? suggestions.get(appClassLoader) : null;
+		} catch (ReflectiveOperationException | RuntimeException e) {
+			Log.e(TAG, "suggestions not readable", e);
+			return;
+		}
+		java.util.List<?> list = model instanceof java.util.List ? (java.util.List<?>)model : java.util.Collections.emptyList();
+		suggestionActions.clear();
+		for (Object s : list) {
+			try {
+				Object id = s.getClass().getMethod("getIdentifier").invoke(s);
+				Object action = s.getClass().getMethod("getAction").invoke(s);
+				if (id != null && action instanceof android.app.PendingIntent)
+					suggestionActions.put(id.toString(), (android.app.PendingIntent)action);
+			} catch (ReflectiveOperationException | RuntimeException e) {
+				Log.w(TAG, "suggestion without identifier or action: " + s, e);
+			}
+		}
+		log("suggestions: " + suggestionActions.keySet());
+		if (channel == null)
+			return;
+		String json = modelJson.toJson(list);
+		for (java.util.Map.Entry<Integer, Object> e : new java.util.ArrayList<>(modelJson.icons.entrySet())) {
+			if (channel.hasIcon(e.getKey()))
+				continue;
+			byte[] png = renderIcon(e.getValue());
+			if (png != null)
+				channel.sendIcon(e.getKey(), png);
+		}
+		channel.sendSuggestions(json);
+	}
+
+	/**
+	 * host thread: the driver picked a suggestion: its PendingIntent is sent as a car's host sends
+	 * it, with this host's IStartCarApp in the fill-in intent's extras
+	 * (CarContext.EXTRA_START_CAR_APP_BINDER_KEY). A PendingIntent of CarPendingIntent.getCarApp is
+	 * a broadcast to the app's CarAppNotificationBroadcastReceiver, which hands the intent it
+	 * carries back through that binder ({@link #startCarAppOnHost}).
+	 */
+	private void sendSuggestion(String id) {
+		final android.app.PendingIntent action = suggestionActions.get(id);
+		if (action == null) {
+			Log.w(TAG, "renderer: no suggestion " + id);
+			return;
+		}
+		final Intent fillIn = new Intent();
+		android.os.Bundle extras = new android.os.Bundle();
+		extras.putBinder(EXTRA_START_CAR_APP_BINDER_KEY, startCarAppBinder);
+		fillIn.putExtras(extras);
+		log("suggestion " + id + ": sending " + action);
+		/* as a PendingIntent sent from another process arrives: on the app's main thread */
+		new Handler(Looper.getMainLooper()).post(new Runnable() {
+			@Override
+			public void run() {
+				try {
+					action.send(app.getApplication(), 0, fillIn);
+				} catch (Exception e) {
+					/* CanceledException: the app withdrew it; the next update replaces the list */
+					Log.w(TAG, "suggestion " + action + " not sent", e);
+				}
+			}
+		});
+	}
+
+	/**
+	 * host thread: the app asks the host to start a car app (CarContext.startCarApp, or the
+	 * IStartCarApp of a PendingIntent this host sent). As a car's host does, an intent for this
+	 * app's own car service, or CarContext.ACTION_NAVIGATE (the app is the car's navigation app),
+	 * goes to its session through ICarApp.onNewIntent. This host runs one app and has no phone: a
+	 * call (ACTION_DIAL, ACTION_CALL) or another app cannot start here, and the driver is told so,
+	 * as a car's host shows a message for an app it cannot start.
+	 */
+	private void startCarAppOnHost(Intent intent, final String from) {
+		if (intent == null)
+			return;
+		ComponentName c = intent.getComponent();
+		boolean own = c != null && serviceName != null && c.getPackageName().equals(serviceName.getPackageName());
+		boolean navigate = ACTION_NAVIGATE.equals(intent.getAction());
+		if (!own && !navigate) {
+			log(from + ": " + intent + " cannot start on this host (one app, no phone)");
+			if (channel != null) {
+				StringBuilder sb = new StringBuilder("{\"type\":\"toast\",\"long\":false,\"text\":");
+				CarModelJson.quote(sb, "Not available in the car");
+				channel.sendEvent(sb.append('}').toString());
+			}
+			return;
+		}
+		if (carApp == null || !created) {
+			log(from + ": the app's car session is not running: " + intent);
+			return;
+		}
+		Intent target = new Intent(intent);
+		if (target.getComponent() == null)
+			target.setComponent(serviceName);
+		log(from + ": ICarApp.onNewIntent(" + target + ")");
+		try {
+			carApp.onNewIntent(target, new Done("onNewIntent") {
+				@Override
+				void success(Object response) {
+				}
+			});
+		} catch (RemoteException | RuntimeException e) {
+			Log.e(TAG, "onNewIntent failed", e);
+		}
+	}
+
 	/* host thread: the app's trip (NavigationManager.updateTrip: destinations with their names and
 	 * travel estimates, steps, the current road) to the renderers as state, its icons first; null
 	 * once navigation ends */
@@ -1345,8 +1472,14 @@ public final class ATLCarHost {
 	/** ICarHost: the host services by type */
 	private final class CarHost extends ICarHost.Stub {
 		@Override
-		public void startCarApp(Intent intent) {
+		public void startCarApp(final Intent intent) {
 			log("ICarHost.startCarApp(" + intent + ")");
+			handler.post(new Runnable() {
+				@Override
+				public void run() {
+					startCarAppOnHost(intent, "CarContext.startCarApp");
+				}
+			});
 		}
 
 		@Override
@@ -1357,8 +1490,10 @@ public final class ATLCarHost {
 				return navigationHost;
 			if ("constraints".equals(type))
 				return constraintHost;
-			/* "car" (hardware), "suggestion", "media_playback": services this host does not offer;
-			 * the library treats a null host as an unavailable service */
+			if ("suggestion".equals(type))
+				return suggestionHost;
+			/* "car" (hardware), "media_playback": services this host does not offer; the library
+			 * treats a null host as an unavailable service */
 			log("ICarHost.getHost(" + type + "): not offered by this host");
 			return null;
 		}
@@ -1516,6 +1651,34 @@ public final class ATLCarHost {
 		@Override
 		public void setVoiceAssistantCapabilities(Bundleable capabilities) {
 			log("INavigationHost.setVoiceAssistantCapabilities(" + describe(capabilities) + ")");
+		}
+	}
+
+	/** ISuggestionHost ("suggestion", car API level 5): the app's suggestions for the car's launcher */
+	private final class SuggestionHost extends ISuggestionHost.Stub {
+		@Override
+		public void updateSuggestions(final Bundleable suggestions) {
+			log("ISuggestionHost.updateSuggestions(" + describe(suggestions) + ")");
+			handler.post(new Runnable() {
+				@Override
+				public void run() {
+					publishSuggestions(suggestions);
+				}
+			});
+		}
+	}
+
+	/** IStartCarApp: in the fill-in intent of the PendingIntents this host sends (sendSuggestion) */
+	private final class StartCarApp extends IStartCarApp.Stub {
+		@Override
+		public void startCarApp(final Intent intent) {
+			log("IStartCarApp.startCarApp(" + intent + ")");
+			handler.post(new Runnable() {
+				@Override
+				public void run() {
+					startCarAppOnHost(intent, "IStartCarApp");
+				}
+			});
 		}
 	}
 }

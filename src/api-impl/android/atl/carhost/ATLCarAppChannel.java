@@ -45,8 +45,9 @@ import java.util.Map;
  *     releases, see {@link #hold}), {"type":"mapScale","scale":S}, {"type":"renderScale","scale":S} (the map
  *     drawn in that fraction of the display's pixels, 0.5 to 1), {"type":"appSettings","state":S}
  *     (where the renderer is with the app's settings shown in a page of its own: "open", "closed",
- *     "abandon"; ATLCarHost pops abandoned ones); CarAppChannelListener receives them on the
- *     host's handler.</li>
+ *     "abandon"; ATLCarHost pops abandoned ones), {"type":"suggestion","id":IDENTIFIER} (the driver
+ *     picked one of the app's suggestions, {"type":"suggestions","suggestions":[...]}: the host
+ *     sends its action); CarAppChannelListener receives them on the host's handler.</li>
  * </ul>
  * A renderer that connects gets the icons and the current template at once.
  *
@@ -205,6 +206,24 @@ final class ATLCarAppChannel {
 	}
 
 	private String tripMessage;
+
+	/**
+	 * Tells the renderers the destinations the app suggests for the car's launcher
+	 * (SuggestionManager.updateSuggestions: a JSON array of Suggestion as CarModelJson, without
+	 * their actions, which the host keeps; empty when the app has none). State: new renderers get
+	 * the latest list too. A renderer starts one with {"type":"suggestion","id":IDENTIFIER}.
+	 */
+	void sendSuggestions(String suggestionsJson) {
+		String msg = "{\"type\":\"suggestions\",\"suggestions\":" + suggestionsJson + "}";
+		synchronized (this) {
+			if (msg.equals(suggestionsMessage))
+				return;
+			suggestionsMessage = msg;
+		}
+		broadcast(msg);
+	}
+
+	private String suggestionsMessage;
 
 	/** Sends a message to one renderer (the answer to its request), if it is still connected. */
 	void sendTo(Object renderer, String json) {
@@ -468,6 +487,8 @@ final class ATLCarAppChannel {
 				/* after the icons it refers to */
 				if (tripMessage != null)
 					initial.add(tripMessage);
+				if (suggestionsMessage != null)
+					initial.add(suggestionsMessage);
 				/* while a renderer holds the app's screens, a new one gets what the others show */
 				String t = holder != null ? shownTemplateMessage : templateMessage;
 				if (t != null)

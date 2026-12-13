@@ -446,6 +446,8 @@ srcs = [
 	'android/atl/carhost/INavigationHost.java',
 	'android/atl/carhost/INavigationManager.java',
 	'android/atl/carhost/IOnDoneCallback.java',
+	'android/atl/carhost/IStartCarApp.java',
+	'android/atl/carhost/ISuggestionHost.java',
 	'android/atl/EarlyPackageParser.java',
 	'android/atl/annotation/Export.java',
 	'android/atl/GskCanvas.java',

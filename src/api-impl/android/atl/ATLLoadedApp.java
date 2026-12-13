@@ -360,21 +360,38 @@ public final class ATLLoadedApp {
 	}
 
 	public void receiveBroadcast(Context context, Intent intent) {
+		/* AOSP: an explicit broadcast (one with a component) goes to the receiver it names alone,
+		 * whatever its filters: also one declared without any, as libraries declare their own
+		 * receivers (the Car App Library's CarAppNotificationBroadcastReceiver). Otherwise every
+		 * receiver with a filter for the action gets it, once. */
+		ComponentName target = intent.getComponent();
+		if (target != null && !pkg.packageName.equals(target.getPackageName()))
+			return;
 		for (PackageParser.Activity receiver : pkg.receivers) {
-			if (receiver.intents == null)
+			if (target != null) {
+				if (!target.getClassName().equals(receiver.className))
+					continue;
+			} else if (!matchesAction(receiver, intent.getAction())) {
 				continue;
-			for (PackageParser.IntentInfo intentInfo : receiver.intents) {
-				if (intentInfo.matchAction(intent.getAction())) {
-					try {
-						Class<? extends BroadcastReceiver> cls = this.loadClass(receiver.className).asSubclass(BroadcastReceiver.class);
-						BroadcastReceiver receiverInstance = cls.newInstance();
-						receiverInstance.onReceive(context, intent);
-					} catch (ReflectiveOperationException e) {
-						Slog.e(TAG, "startService: failed to receive broadcast " + receiver.className, e);
-					}
-				}
+			}
+			try {
+				Class<? extends BroadcastReceiver> cls = this.loadClass(receiver.className).asSubclass(BroadcastReceiver.class);
+				BroadcastReceiver receiverInstance = cls.newInstance();
+				receiverInstance.onReceive(context, intent);
+			} catch (ReflectiveOperationException e) {
+				Slog.e(TAG, "failed to receive broadcast " + receiver.className, e);
 			}
 		}
+	}
+
+	private static boolean matchesAction(PackageParser.Activity receiver, String action) {
+		if (receiver.intents == null)
+			return false;
+		for (PackageParser.IntentInfo intentInfo : receiver.intents) {
+			if (intentInfo.matchAction(action))
+				return true;
+		}
+		return false;
 	}
 
 	public long getNativeWindow() {
