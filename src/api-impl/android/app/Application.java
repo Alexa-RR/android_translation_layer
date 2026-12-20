@@ -48,6 +48,8 @@ public class Application extends ContextWrapper {
 		android.speech.SpeechRecognizer.tlStartChannel();
 		/* intents from outside the process (ATL_INTENT_CHANNEL_PORT) */
 		android.atl.ATLIntentChannel.onProcessStarted();
+		/* test drivers' view of the screen (ATL_INSPECT_PORT only) */
+		android.atl.Inspector.start();
 	}
 
 	@Export

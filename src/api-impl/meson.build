@@ -20,6 +20,7 @@ srcs = [
 	'android/app/TaskInfo.java',
 	'android/app/TaskStackBuilder.java',
 	'android/app/TlBackDispatcher.java',
+	'android/atl/Inspector.java',
 	'android/atl/ViewDump.java',
 	'android/bluetooth/BluetoothClass.java',
 	'android/bluetooth/BluetoothDevice.java',

@@ -739,8 +739,14 @@ public class Dialog implements DialogInterface, Window.Callback, KeyEvent.Callba
 	}
 
 	/** The native layer is on the window while the dialog is added, not hidden by hide(), and its token is visible. */
+	/** whether the dialog's window is drawn now: it was shown, and is neither hidden by the app,
+	 * nor hidden with its activity (stopped), nor leaked by an activity that was destroyed */
+	public boolean tlOnScreen() {
+		return mDecor != null && !tlHiddenByApp && !tlTokenHidden && !tlWindowLeaked;
+	}
+
 	private void tlUpdateLayer() {
-		if (mDecor != null && !tlHiddenByApp && !tlTokenHidden && !tlWindowLeaked)
+		if (tlOnScreen())
 			nativeShow(nativePtr);
 		else
 			nativeClose(nativePtr);

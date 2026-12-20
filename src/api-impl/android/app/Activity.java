@@ -212,6 +212,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, Ke
 		paused = false;
 		dispatchActivityResumed();
 		android.atl.ViewDump.installPoller(this); // ATL_DEBUG_DUMPVIEWS only
+		android.atl.Inspector.start(); // ATL_INSPECT_PORT only
 		return;
 	}
 
@@ -1314,7 +1315,8 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, Ke
 	static ActivityManager.TaskDescription tlTaskDescription;
 	static long tlTaskLastActiveTime;
 
-	static List<Activity> tlActivities() {
+	/** the task's live activities, root first (the top one last); also for android.atl's test aids */
+	public static List<Activity> tlActivities() {
 		synchronized (tlLiveActivities) {
 			return new ArrayList<>(tlLiveActivities);
 		}

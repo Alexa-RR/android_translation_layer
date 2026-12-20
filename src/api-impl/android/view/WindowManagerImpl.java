@@ -147,8 +147,9 @@ public class WindowManagerImpl implements WindowManager, ViewManager {
 	/** every window added through any WindowManagerImpl of the process, oldest (lowest) first */
 	private static final ArrayList<AddedWindow> sWindows = new ArrayList<>();
 
-	/** the root views of the app windows added now (TlImeInsets dispatches their insets) */
-	static java.util.List<View> tlWindowRoots() {
+	/** the root views of the app windows added now, oldest (lowest) first (TlImeInsets dispatches
+	 * their insets; android.atl.Inspector lists them) */
+	public static java.util.List<View> tlWindowRoots() {
 		ArrayList<View> roots = new ArrayList<>();
 		for (AddedWindow w : sWindows)
 			roots.add(w.view);
