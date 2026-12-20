@@ -354,9 +354,13 @@ public abstract class Context {
 		return new File[] {getObbDir()};
 	}
 
+	/* AOSP: the cache directory is <data dir>/cache, kept across restarts and reboots (the system
+	 * only trims it when storage runs low). Apps keep state there that saves network round trips at
+	 * start: Waze's voice asset cache, without which its voice waits for the network at every start
+	 * and stays unset for the whole session when that request is lost. */
 	public File getCacheDir() {
 		if (cache_dir == null) {
-			cache_dir = new File("/tmp/atl_cache/" + getPackageName());
+			cache_dir = new File(getDataDirFile(), "cache");
 		}
 		if (!cache_dir.exists()) {
 			if (!cache_dir.mkdirs()) {
@@ -791,7 +795,8 @@ public abstract class Context {
 		return false;
 	}
 	public String getOpPackageName() { return getPackageName(); }
-	public java.io.File getCodeCacheDir() { java.io.File f = new java.io.File(getCacheDir(), "code_cache"); f.mkdirs(); return f; }
+	/** AOSP: <data dir>/code_cache, next to the cache directory (not inside it). */
+	public java.io.File getCodeCacheDir() { java.io.File f = new java.io.File(getDataDirFile(), "code_cache"); f.mkdirs(); return f; }
 	public String getSystemServiceName(Class<?> serviceClass) { return serviceClass.getSimpleName(); }
 	public ComponentName startForegroundService(Intent service) { return startService(service); }
 	public void startActivities(Intent[] intents) { for (Intent i : intents) startActivity(i); }

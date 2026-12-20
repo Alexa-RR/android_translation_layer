@@ -358,7 +358,8 @@ public class StorageStatsManager {
 			s.libBytes += treeSize(new File(info.nativeLibraryDir), seen);
 
 		/* the package's directories: the app's own context knows them, other packages use the
-		 * runtime's layout (main.c: <app data base>/<package>_/, ContextImpl: /tmp/atl_cache/<package>) */
+		 * runtime's layout (main.c: <app data base>/<package>_/, Context: <data dir>/cache and
+		 * <data dir>/code_cache, as in AOSP) */
 		File dataDir, cacheDir, codeCacheDir, externalFiles, externalCache, obbDir;
 		Context c = context();
 		if (c != null && packageName.equals(c.getPackageName())) {
@@ -370,8 +371,8 @@ public class StorageStatsManager {
 			obbDir = c.getObbDir();
 		} else {
 			dataDir = info.dataDir != null ? new File(info.dataDir) : new File(ATLPaths.app_data_dir_base, packageName + "_");
-			cacheDir = new File("/tmp/atl_cache/" + packageName);
-			codeCacheDir = new File(cacheDir, "code_cache");
+			cacheDir = new File(dataDir, "cache");
+			codeCacheDir = new File(dataDir, "code_cache");
 			externalFiles = new File(dataDir, "files");
 			externalCache = cacheDir;
 			obbDir = new File(dataDir, "Android/obb/" + packageName);
