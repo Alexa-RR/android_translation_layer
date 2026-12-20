@@ -50,7 +50,11 @@ import java.util.concurrent.Executors;
  * starts the transfer on a background thread, the request's state is kept in an in-process table
  * with the same columns the Downloads provider exposes, {@link #query} returns it as a Cursor, and
  * completion is announced with the usual {@link #ACTION_DOWNLOAD_COMPLETE} broadcast carrying
- * {@link #EXTRA_DOWNLOAD_ID}. Destinations are the app's external files directory
+ * {@link #EXTRA_DOWNLOAD_ID}. As the Downloads provider does, every change of a download (enqueued,
+ * started, progress, finished, failed, removed) is announced to content observers of
+ * content://downloads/my_downloads/&lt;id&gt; and content://downloads/all_downloads/&lt;id&gt;, and the
+ * Cursor {@link #query} returns is registered for those URIs, so an observer registered on it is told
+ * when the download changes (apps wait for a download that way instead of with the broadcast). Destinations are the app's external files directory
  * ({@link Request#setDestinationInExternalFilesDir}) or any file URI; downloads without a
  * destination land in the external files directory under "Download/".
  */
@@ -130,6 +134,14 @@ public class DownloadManager {
 			this.mediaType = request.mMimeType;
 		}
 	}
+
+	/* Downloads.Impl.CONTENT_URI and ALL_DOWNLOADS_CONTENT_URI: the provider's base URIs */
+	private static final Uri MY_DOWNLOADS_URI = Uri.parse("content://downloads/my_downloads");
+	private static final Uri ALL_DOWNLOADS_URI = Uri.parse("content://downloads/all_downloads");
+	private static final Uri[] BASE_URIS = {MY_DOWNLOADS_URI, ALL_DOWNLOADS_URI};
+	/* DownloadThread: progress is written (and observers told) at most every 64 KiB and 2 s */
+	private static final long MIN_PROGRESS_STEP = 65536;
+	private static final long MIN_PROGRESS_TIME = 2000;
 
 	private static final Object sLock = new Object();
 	private static final Map<Long, Download> sDownloads = new LinkedHashMap<>();
@@ -393,6 +405,7 @@ public class DownloadManager {
 			d = new Download(sNextId++, request);
 			sDownloads.put(d.id, d);
 		}
+		notifyChanged(-1); /* DownloadProvider.insert: the base URIs */
 		sExecutor.execute(new Runnable() {
 			@Override
 			public void run() {
@@ -412,6 +425,7 @@ public class DownloadManager {
 		if (ids == null || ids.length == 0)
 			throw new IllegalArgumentException("input param 'ids' can't be null");
 		int removed = 0;
+		List<Long> gone = new ArrayList<>();
 		synchronized (sLock) {
 			for (long id : ids) {
 				Download d = sDownloads.remove(id);
@@ -419,10 +433,13 @@ public class DownloadManager {
 					d.cancelled = true;
 					if (d.file != null)
 						d.file.delete();
+					gone.add(id);
 					removed++;
 				}
 			}
 		}
+		for (long id : gone)
+			notifyChanged(id);
 		return removed;
 	}
 
@@ -447,6 +464,9 @@ public class DownloadManager {
 			}
 		});
 		MatrixCursor cursor = new MatrixCursor(projection, rows.size());
+		/* DownloadProvider.query: the cursor is registered for the queried URI (and so for every
+		 * download under it) */
+		cursor.setNotificationUri(mContext.getContentResolver(), mAccessAllDownloads ? ALL_DOWNLOADS_URI : MY_DOWNLOADS_URI);
 		for (Download d : rows) {
 			Object[] row = new Object[projection.length];
 			for (int i = 0; i < projection.length; i++)
@@ -527,6 +547,8 @@ public class DownloadManager {
 			}
 		}
 		for (Download d : restart)
+			notifyChanged(d.id);
+		for (Download d : restart)
 			sExecutor.execute(new Runnable() {
 			@Override
 			public void run() {
@@ -581,6 +603,7 @@ public class DownloadManager {
 			d.status = STATUS_RUNNING;
 			d.lastModified = System.currentTimeMillis();
 		}
+		notifyChanged(d.id);
 		HttpURLConnection conn = null;
 		try {
 			File target = destinationFor(d);
@@ -624,14 +647,21 @@ public class DownloadManager {
 				byte[] buf = new byte[65536];
 				int n;
 				long sofar = 0;
+				long notifiedBytes = 0, notifiedTime = System.currentTimeMillis();
 				while ((n = in.read(buf)) > 0) {
 					if (d.cancelled)
 						return;
 					out.write(buf, 0, n);
 					sofar += n;
+					long now = System.currentTimeMillis();
 					synchronized (sLock) {
 						d.bytesSoFar = sofar;
-						d.lastModified = System.currentTimeMillis();
+						d.lastModified = now;
+					}
+					if (sofar - notifiedBytes > MIN_PROGRESS_STEP && now - notifiedTime > MIN_PROGRESS_TIME) {
+						notifiedBytes = sofar;
+						notifiedTime = now;
+						notifyChanged(d.id);
 					}
 				}
 			}
@@ -661,8 +691,21 @@ public class DownloadManager {
 		announce(d);
 	}
 
+	/**
+	 * DownloadProvider.notifyContentChanged: observers of both base URIs are told, of the download's
+	 * own URI under each when there is one (id >= 0), else of the base URIs themselves.
+	 */
+	private void notifyChanged(long id) {
+		android.content.ContentResolver resolver = mContext.getContentResolver();
+		if (resolver == null)
+			return;
+		for (Uri base : BASE_URIS)
+			resolver.notifyChange(id >= 0 ? android.content.ContentUris.withAppendedId(base, id) : base, null);
+	}
+
 	/** ACTION_DOWNLOAD_COMPLETE is sent for successful and failed downloads alike (AOSP). */
 	private void announce(final Download d) {
+		notifyChanged(d.id);
 		final Intent intent = new Intent(ACTION_DOWNLOAD_COMPLETE);
 		intent.setPackage(mContext.getPackageName());
 		intent.putExtra(EXTRA_DOWNLOAD_ID, d.id);
