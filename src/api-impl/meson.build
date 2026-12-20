@@ -437,6 +437,8 @@ srcs = [
 	'android/atl/carhost/ATLCarSurface.java',
 	'android/atl/carhost/CarModelDump.java',
 	'android/atl/carhost/ATLCarSpeedometer.java',
+	'android/atl/carhost/ATLAppSettings.java',
+	'android/atl/carhost/ATLAppSettingsProvider.java',
 	'android/atl/carhost/ATLCarVehicle.java',
 	'android/atl/carhost/CarModelJson.java',
 	'android/atl/carhost/IConstraintHost.java',

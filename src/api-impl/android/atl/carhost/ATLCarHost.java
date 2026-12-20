@@ -173,6 +173,8 @@ public final class ATLCarHost {
 
 					@Override
 					public void onRendererGone(Object renderer) {
+						if (appSettings != null)
+							appSettings.onRendererGone(renderer);
 						if (renderer == settingsOwner) {
 							log("the renderer showing the app's settings is gone: back to the map");
 							if (channel.holds(renderer))
@@ -184,6 +186,7 @@ public final class ATLCarHost {
 						}
 					}
 				});
+				appSettings = ATLAppSettings.create(channel, handler, app.getApplication());
 				channel.start();
 				/* a reading the app made before the channel was there */
 				sendSpeedometer();
@@ -196,6 +199,7 @@ public final class ATLCarHost {
 					@Override
 					public void onNightChanged(boolean night) {
 						channel.sendDayNight(night);
+						appSettings.setNight(night);
 						log("car night mode: " + (night ? "night" : "day"));
 						configurationChanged();
 					}
@@ -205,6 +209,7 @@ public final class ATLCarHost {
 				modelJson.resources = app.getApplication().getResources();
 				sendRestrictions(vehicle.restrictions());
 				channel.sendDayNight(vehicle.isNight());
+				appSettings.setNight(vehicle.isNight());
 				carSurface = new ATLCarSurface(app.getApplication(), handler, new ATLCarSurface.Sender() {
 					@Override
 					public IBinder callback() {
@@ -573,6 +578,8 @@ public final class ATLCarHost {
 	/* ---- the renderer (the car page, through ATLCarAppChannel) ---- */
 
 	private ATLCarAppChannel channel;
+	/* the app's whole settings tree and its login on the channel (the app adapter's, ATLAppSettings) */
+	private ATLAppSettings appSettings;
 	private ATLCarSurface carSurface;
 	private final CarModelJson modelJson = new CarModelJson();
 	private int templateSeq;
@@ -908,6 +915,9 @@ public final class ATLCarHost {
 				onAppSettingsMessage(renderer, m.optString("state", ""));
 				return;
 			}
+			/* the app's whole settings tree and its login: the app's settings model, not its screens */
+			if (appSettings != null && appSettings.onMessage(renderer, type, m))
+				return;
 			/* every renderer message is the driver's input or a change of the map's area or look:
 			 * the app's map moves or redraws */
 			android.atl.ATLFrameRateLimiter.contentMoved("car renderer " + type);
