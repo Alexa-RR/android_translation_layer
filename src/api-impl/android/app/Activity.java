@@ -1142,6 +1142,7 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, Ke
 	@Export
 	public final void performStop() {
 		dispatchActivityPreStopped(); onStop(); mStopped = true; tlStarted = false; tlAfterStop(); dispatchActivityPostStopped();
+		QueuedWork.waitToFinish(); /* AOSP handleStopActivity: applied preferences are on the disk now */
 	}
 
 	/* ---- translucent and floating activities (AOSP ActivityRecord.occludesParent) ----

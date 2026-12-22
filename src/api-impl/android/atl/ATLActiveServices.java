@@ -156,6 +156,7 @@ public final class ATLActiveServices {
 				int prev = enterService(live);
 				try {
 					live.service.onStartCommand(intent, 0, startId);
+					android.app.QueuedWork.waitToFinish(); /* AOSP handleServiceArgs */
 				} finally {
 					android.os.Binder.tlLeaveParty(prev);
 				}
@@ -461,8 +462,10 @@ public final class ATLActiveServices {
 			if (service != null)
 				sByService.remove(service);
 		}
-		if (service != null)
+		if (service != null) {
 			service.onDestroy();
+			android.app.QueuedWork.waitToFinish(); /* AOSP handleStopService */
+		}
 		} finally {
 			android.os.Binder.tlLeaveParty(prev);
 		}
