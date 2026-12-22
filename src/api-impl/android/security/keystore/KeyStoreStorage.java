@@ -1,10 +1,10 @@
 package android.security.keystore;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -147,7 +147,15 @@ final class KeyStoreStorage {
 		}
 		for (byte[] cert : e.certificates)
 			body.append(CERT_LINE).append(Base64.getEncoder().encodeToString(cert)).append('\n');
-		Files.write(tmp.toPath(), body.toString().getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+		/* on the disk before it takes the old file's place: a power cut must leave the old key or the
+		 * new one, never an empty file (everything encrypted with the key would be lost) */
+		try (FileOutputStream out = new FileOutputStream(tmp)) {
+			out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+			out.getFD().sync();
+		} catch (IOException ex) {
+			tmp.delete();
+			throw ex;
+		}
 		try { tmp.setReadable(false, false); tmp.setReadable(true, true); tmp.setWritable(false, false); tmp.setWritable(true, true); } catch (SecurityException ignored) {}
 		if (!tmp.renameTo(f)) {
 			tmp.delete();
