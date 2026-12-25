@@ -45,7 +45,12 @@ final class KeyStoreStorage {
 
 	private static final Map<String, Entry> cache = new HashMap<>();
 	private static File dir;
+	/** the key directory was listed */
+	private static boolean listed;
+	/** every key file was read */
 	private static boolean loaded;
+	/** aliases whose key file is there but could not be read */
+	private static final Set<String> unread = new TreeSet<>();
 
 	private KeyStoreStorage() {}
 
@@ -95,25 +100,39 @@ final class KeyStoreStorage {
 		return AndroidKeyStorePrivateKey.create(alias, algorithm, pkcs8, auth, AndroidKeyStorePublicKey.create(alias, algorithm, spki, auth));
 	}
 
+	/* A file that cannot be read now (out of file descriptors, a disk error) is not a missing key: it
+	 * stays in unread and is tried again at the next use, and no new key takes its place meanwhile
+	 * (write), or everything encrypted with it would be lost. */
 	private static synchronized void loadAll() {
 		if (loaded) return;
-		loaded = true;
 		File[] files = dir().listFiles();
-		if (files == null) return;
+		if (files == null) {
+			android.util.Log.e("AndroidKeyStore", "cannot list the key files in " + dir());
+			return;
+		}
+		listed = true;
+		unread.clear();
 		for (File f : files) {
-			if (f.getName().endsWith(".tmp"))
+			String alias = f.getName();
+			if (alias.endsWith(".tmp") || cache.containsKey(alias))
 				continue;
 			try {
 				List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
-				if (lines.size() < 2)
+				if (lines.size() < 2) {
+					android.util.Log.e("AndroidKeyStore", "no key in key file " + f + " (" + f.length() + " bytes)");
 					continue;
-				Entry e = parse(f.getName(), lines);
+				}
+				Entry e = parse(alias, lines);
 				if (e != null)
-					cache.put(f.getName(), e);
-			} catch (IOException | RuntimeException e) {
-				android.util.Log.w("AndroidKeyStore", "ignoring unreadable key file " + f + ": " + e);
+					cache.put(alias, e);
+			} catch (java.nio.charset.CharacterCodingException | RuntimeException e) {
+				android.util.Log.e("AndroidKeyStore", "ignoring damaged key file " + f + ": " + e);
+			} catch (IOException e) {
+				android.util.Log.e("AndroidKeyStore", "cannot read key file " + f + ": " + e);
+				unread.add(alias);
 			}
 		}
+		loaded = unread.isEmpty();
 	}
 
 	static synchronized Entry entry(String alias) { loadAll(); return cache.get(alias); }
@@ -135,6 +154,8 @@ final class KeyStoreStorage {
 	}
 
 	private static void write(String alias, Entry e) throws IOException {
+		if (!listed || unread.contains(alias))
+			throw new IOException("key " + alias + " is there but cannot be read now");
 		File f = new File(dir(), alias);
 		File tmp = new File(dir(), alias + ".tmp");
 		StringBuilder body = new StringBuilder();
