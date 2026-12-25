@@ -29,6 +29,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.system.ErrnoException;
 import android.system.Os;
+import android.system.OsConstants;
 import android.system.StructStat;
 import android.system.StructTimespec;
 import android.util.Log;
@@ -45,6 +46,7 @@ import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
@@ -741,6 +743,20 @@ public final class SharedPreferencesImpl implements SharedPreferences {
         return str;
     }
 
+    private static void syncDirectory(File dir) {
+        try {
+            FileDescriptor fd = Os.open(dir.getPath(), OsConstants.O_RDONLY, 0);
+            try {
+                Os.fsync(fd);
+            } finally {
+                Os.close(fd);
+            }
+        } catch (ErrnoException e) {
+            // the values themselves are on the disk
+            Log.w(TAG, "Cannot sync " + dir + ": " + e);
+        }
+    }
+
     @GuardedBy("mWritingToDiskLock")
     private void writeToFile(MemoryCommitResult mcr, boolean isFromSyncCommit) {
         long startTime = 0;
@@ -853,6 +869,11 @@ public final class SharedPreferencesImpl implements SharedPreferences {
 
             // Writing was successful, delete the backup file if there is one.
             mBackupFile.delete();
+            if (isFromSyncCommit) {
+                // commit() says the values are saved: a power cut before the file system wrote down
+                // that the backup is gone would bring the old values back at the next load
+                syncDirectory(mFile.getParentFile());
+            }
 
             if (DEBUG) {
                 deleteTime = System.currentTimeMillis();

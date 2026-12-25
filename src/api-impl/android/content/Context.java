@@ -434,17 +434,20 @@ public abstract class Context {
 		return makeFilename(getPreferencesDir(), name + ".xml");
 	}
 
-	private static Map<String, SharedPreferences> sharedPrefs = new HashMap<String, SharedPreferences>();
+	/* one SharedPreferences per file in the process, as in AOSP's ContextImpl: two of the same file
+	 * would each write their own copy of the values over the other's. Guarded by sharedPrefs. */
+	private static final Map<File, SharedPreferences> sharedPrefs = new HashMap<File, SharedPreferences>();
 
 	public SharedPreferences getSharedPreferences(String name, int mode) {
 		if (Log.isLoggable(TAG, Log.VERBOSE))
 			Slog.v(TAG, "\n\n...> getSharedPreferences(" + name + ")\n\n");
-		if (sharedPrefs.containsKey(name)) {
-			return sharedPrefs.get(name);
-		} else {
-			File prefsFile = getSharedPrefsFile(name);
-			SharedPreferences prefs = new SharedPreferencesImpl(prefsFile, mode);
-			sharedPrefs.put(name, prefs);
+		File prefsFile = getSharedPrefsFile(name);
+		synchronized (sharedPrefs) {
+			SharedPreferences prefs = sharedPrefs.get(prefsFile);
+			if (prefs == null) {
+				prefs = new SharedPreferencesImpl(prefsFile, mode);
+				sharedPrefs.put(prefsFile, prefs);
+			}
 			return prefs;
 		}
 	}
@@ -728,19 +731,41 @@ public abstract class Context {
 
 	public abstract Context createDeviceProtectedStorageContext();
 
+	/* AOSP ContextImpl.moveSharedPreferencesFrom: the file and its backup, and neither place's cached copy */
 	public boolean moveSharedPreferencesFrom(Context sourceContext, String name) {
-		File sourceFile = sourceContext.getSharedPrefsFile(name);
-		if (!sourceFile.exists()) {
+		File source = sourceContext.getSharedPrefsFile(name);
+		File target = getSharedPrefsFile(name);
+		if (source.equals(target))
 			return true;
+		synchronized (sharedPrefs) {
+			boolean moved = false, failed = false;
+			for (String suffix : new String[] {"", ".bak"}) {
+				File from = new File(source.getPath() + suffix);
+				if (!from.exists())
+					continue;
+				if (from.renameTo(new File(target.getPath() + suffix)))
+					moved = true;
+				else
+					failed = true;
+			}
+			if (moved) {
+				sharedPrefs.remove(source);
+				sharedPrefs.remove(target);
+			}
+			return !failed;
 		}
-		deleteSharedPreferences(name);
-		return sourceFile.renameTo(getSharedPrefsFile(name));
 	}
 
+	/* AOSP ContextImpl.deleteSharedPreferences: with the backup, which the next load would bring back */
 	public boolean deleteSharedPreferences(String name) {
-		getSharedPrefsFile(name).delete();
-		sharedPrefs.remove(name);
-		return true;
+		File prefs = getSharedPrefsFile(name);
+		File backup = new File(prefs.getPath() + ".bak");
+		synchronized (sharedPrefs) {
+			sharedPrefs.remove(prefs);
+			prefs.delete();
+			backup.delete();
+			return !(prefs.exists() || backup.exists());
+		}
 	}
 
 	public String getPackageResourcePath() {
